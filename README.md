@@ -27,7 +27,7 @@ The command reports Linux, `/dev/kvm`, and Firecracker availability. It exits wi
 ./build/fastboot prof --runs 10 --out out/hello -- /bin/echo ready
 ```
 
-Each run measures process creation through process exit with `CLOCK_MONOTONIC_RAW` when the host provides it, falling back to `steady_clock` otherwise. FastBoot writes one JSON result and one CSV file. The JSON includes every duration, exit code, and p50/p90/p99 summary. This is a command startup baseline, not yet a Firecracker guest-ready measurement. Commands inherit the terminal's standard input, output, and error streams.
+FastBoot discards one warmup run by default (`--warmups 0` disables it). Each measured run covers process creation through process exit with `CLOCK_MONOTONIC_RAW` when the host provides it, falling back to `steady_clock` otherwise. FastBoot writes one JSON result and one CSV file. The JSON includes every duration, exit code, and p50/p90/p99 summary. This is a command startup baseline, not yet a Firecracker guest-ready measurement. Commands inherit the terminal's standard input, output, and error streams.
 
 ## Profile Firecracker cold starts
 
@@ -38,7 +38,7 @@ On a Linux host with `/dev/kvm`, Firecracker on `PATH`, and a bootable kernel an
   --runs 30 --vcpus 1 --mem-mib 256 --out out/cold-start
 ```
 
-Each run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. By default, `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Add `--wait-ready` to measure through the guest workload marker instead.
+FastBoot discards one sequential warmup run by default (`--warmups 0` disables it). Each measured run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. `--concurrency N` runs up to N launches at once; use 1 for sequential runs and 100 for a 100-way burst (the run count must be at least the concurrency). The JSON records warmups and concurrency. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. By default, `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Add `--wait-ready` to measure through the guest workload marker instead.
 
 For workload-ready timing, add the Linux `fastboot-guest-agent` binary to the guest rootfs and start it from the guest's init sequence. The workload should create the configured ready file only after it can serve work:
 

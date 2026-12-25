@@ -5,6 +5,7 @@
 #include "fastboot/environment.hpp"
 
 #include <chrono>
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -13,8 +14,11 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <atomic>
+#include <exception>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <sys/types.h>
@@ -42,13 +46,17 @@ void usage(std::ostream& out) {
       << "Usage:\n"
       << "  fastboot doctor\n"
       << "  fastboot prof --runs N --out PREFIX -- COMMAND [ARG ...]\n\n"
-      << "  fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [options]\n\n"
+      << "  fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--concurrency N] [options]\n\n"
       << "  fastboot compare BASELINE.json CANDIDATE.json\n\n"
       << "  fastboot report RESULT.json\n\n"
       << "Profiles repeated process startup and writes PREFIX.json and PREFIX.csv.\n";
 }
 
 std::uint64_t parse_unsigned(const std::string& value) {
+  if (value.empty() || value.front() < '0' || value.front() > '9')
+    throw std::invalid_argument("expected unsigned decimal integer");
+  for (char digit : value)
+    if (digit < '0' || digit > '9') throw std::invalid_argument("expected unsigned decimal integer");
   std::size_t consumed = 0;
   const auto parsed = std::stoull(value, &consumed);
   if (consumed != value.size()) throw std::invalid_argument("trailing characters");
@@ -100,28 +108,40 @@ int doctor() {
 
 int profile(int argc, char** argv) {
   std::size_t runs = 1;
+  std::size_t warmups = 1;
   std::string prefix = "fastboot-profile";
   int delimiter = -1;
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--") { delimiter = i; break; }
-    if ((arg == "--runs" || arg == "--out") && i + 1 < argc) {
+    if ((arg == "--runs" || arg == "--warmups" || arg == "--out") && i + 1 < argc) {
       const std::string value = argv[++i];
       if (arg == "--out") prefix = value;
       else {
-        try { runs = std::stoull(value); } catch (...) { runs = 0; }
+        try {
+          const auto parsed = parse_unsigned(value);
+          if (arg == "--runs") runs = parsed;
+          else warmups = parsed;
+        } catch (...) {
+          std::cerr << "Invalid value for " << arg << ": " << value << '\n';
+          return 2;
+        }
       }
     } else {
       std::cerr << "Unknown or incomplete option: " << arg << '\n';
       return 2;
     }
   }
-  if (delimiter < 0 || delimiter + 1 >= argc || runs == 0 || runs > 100000) {
+  if (delimiter < 0 || delimiter + 1 >= argc || runs == 0 || runs > 100000 || warmups > 100000) {
     usage(std::cerr);
     return 2;
   }
   std::vector<std::string> command;
   for (int i = delimiter + 1; i < argc; ++i) command.emplace_back(argv[i]);
+  for (std::size_t i = 0; i < warmups; ++i) {
+    const int code = run_child(command);
+    std::cerr << "warmup " << (i + 1) << '/' << warmups << ": exit " << code << '\n';
+  }
   std::vector<fastboot::RunSample> samples;
   samples.reserve(runs);
   for (std::size_t i = 0; i < runs; ++i) {
@@ -154,7 +174,7 @@ int profile(int argc, char** argv) {
        << "\", \"hugepages_size_kb\": \"" << json_escape(environment.hugepages_size_kb)
        << "\", \"nested_virtualization\": \"" << json_escape(environment.nested_virtualization)
        << "\", \"firecracker_version\": \"" << json_escape(environment.firecracker_version)
-       << "\"},\n  \"runs\": [\n";
+       << "\"},\n  \"warmups_discarded\": " << warmups << ",\n  \"runs\": [\n";
   for (std::size_t i = 0; i < samples.size(); ++i)
     json << "    {\"duration_ns\": " << samples[i].duration_ns << ", \"exit_code\": "
          << samples[i].exit_code << "}" << (i + 1 == samples.size() ? "\n" : ",\n");
@@ -171,6 +191,8 @@ int profile(int argc, char** argv) {
 int firecracker_profile(int argc, char** argv) {
   fastboot::FirecrackerConfig config;
   std::size_t runs = 1;
+  std::size_t warmups = 1;
+  std::size_t concurrency = 1;
   std::string prefix = "fastboot-firecracker";
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
@@ -190,6 +212,8 @@ int firecracker_profile(int argc, char** argv) {
       }
       else if (arg == "--out") prefix = value;
       else if (arg == "--runs") runs = static_cast<std::size_t>(parse_unsigned(value));
+      else if (arg == "--warmups") warmups = static_cast<std::size_t>(parse_unsigned(value));
+      else if (arg == "--concurrency") concurrency = static_cast<std::size_t>(parse_unsigned(value));
       else if (arg == "--vcpus") {
         const auto count = parse_unsigned(value);
         if (count > std::numeric_limits<std::uint32_t>::max()) throw std::out_of_range("vCPUs out of range");
@@ -199,21 +223,40 @@ int firecracker_profile(int argc, char** argv) {
       else { std::cerr << "Unknown option: " << arg << '\n'; return 2; }
     } catch (...) { std::cerr << "Invalid value for " << arg << ": " << value << '\n'; return 2; }
   }
-  if (config.kernel.empty() || config.rootfs.empty() || runs == 0 || runs > 10000) {
-    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
+  if (config.kernel.empty() || config.rootfs.empty() || runs == 0 || runs > 10000 ||
+      concurrency == 0 || concurrency > 1000 || concurrency > runs || warmups > 1000) {
+    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--warmups N] [--concurrency N] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
     return 2;
   }
   if (access("/dev/kvm", R_OK | W_OK) != 0) {
     std::cerr << "fc-prof requires read/write access to /dev/kvm. Run 'fastboot doctor' for host details.\n";
     return 2;
   }
-  std::vector<fastboot::FirecrackerRun> results;
-  results.reserve(runs);
+  std::vector<fastboot::FirecrackerRun> results(runs);
   try {
+    for (std::size_t i = 0; i < warmups; ++i) {
+      fastboot::launch_firecracker(config);
+      std::cerr << "warmup " << (i + 1) << '/' << warmups << " complete\n";
+    }
+    std::atomic<std::size_t> next{0};
+    std::vector<std::exception_ptr> errors(runs);
+    std::vector<std::jthread> workers;
+    const std::size_t worker_count = std::min(concurrency, runs);
+    workers.reserve(worker_count);
+    for (std::size_t worker = 0; worker < worker_count; ++worker) {
+      workers.emplace_back([&] {
+        for (;;) {
+          const std::size_t index = next.fetch_add(1);
+          if (index >= runs) break;
+          try { results[index] = fastboot::launch_firecracker(config); }
+          catch (...) { errors[index] = std::current_exception(); }
+        }
+      });
+    }
+    for (auto& worker : workers) worker.join();
     for (std::size_t i = 0; i < runs; ++i) {
-      auto result = fastboot::launch_firecracker(config);
-      std::cerr << "run " << (i + 1) << '/' << runs << ": ready=" << result.total_ns << " ns\n";
-      results.push_back(std::move(result));
+      if (errors[i]) std::rethrow_exception(errors[i]);
+      std::cerr << "run " << (i + 1) << '/' << runs << ": ready=" << results[i].total_ns << " ns\n";
     }
   } catch (const std::exception& error) {
     std::cerr << "Firecracker profile failed: " << error.what() << '\n';
@@ -249,7 +292,9 @@ int firecracker_profile(int argc, char** argv) {
        << "\", \"kernel\": \"" << json_escape(config.kernel)
        << "\", \"rootfs\": \"" << json_escape(config.rootfs)
        << "\", \"boot_args\": \"" << json_escape(config.boot_args) << "\", \"vcpus\": " << config.vcpus
-       << ", \"mem_mib\": " << config.mem_mib << "},\n  \"runs\": [\n";
+       << ", \"mem_mib\": " << config.mem_mib << "},\n"
+       << "  \"warmups_discarded\": " << warmups << ",\n"
+       << "  \"concurrency\": " << concurrency << ",\n  \"runs\": [\n";
   for (std::size_t i = 0; i < results.size(); ++i) {
     json << "    {\"total_ns\": " << results[i].total_ns << ", \"phases\": [";
     for (std::size_t j = 0; j < results[i].phases.size(); ++j) {
