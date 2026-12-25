@@ -1,4 +1,5 @@
 #include "fastboot/firecracker.hpp"
+#include "fastboot/clock.hpp"
 
 #include <chrono>
 #include <algorithm>
@@ -24,11 +25,8 @@
 namespace fastboot {
 namespace {
 using Clock = std::chrono::steady_clock;
-using TimePoint = Clock::time_point;
-
-std::uint64_t since(TimePoint origin) {
-  return static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - origin).count());
+std::uint64_t since(std::uint64_t origin) {
+  return monotonic_ns() - origin;
 }
 
 std::string json_escape(const std::string& value) {
@@ -81,7 +79,7 @@ class ReadyListener {
   std::string socket_path_;
 };
 
-bool receive_guest_ready(ReadyListener& listener, Clock::time_point origin,
+bool receive_guest_ready(ReadyListener& listener, std::uint64_t origin,
                         std::chrono::milliseconds timeout, std::uint64_t start_ns,
                         FirecrackerRun& result) {
   const auto deadline = Clock::now() + timeout;
@@ -227,7 +225,7 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
   const std::string socket_path = workdir + "/api.sock";
   std::unique_ptr<ReadyListener> guest_listener;
   if (config.wait_guest_ready) guest_listener = std::make_unique<ReadyListener>(workdir + "/guest-vsock");
-  const TimePoint origin = Clock::now();
+  const std::uint64_t origin = monotonic_ns();
   pid_t pid = fork();
   if (pid < 0) {
     std::filesystem::remove_all(workdir);

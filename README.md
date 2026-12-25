@@ -25,7 +25,7 @@ The command reports Linux, `/dev/kvm`, and Firecracker availability. It exits wi
 ./build/fastboot prof --runs 10 --out out/hello -- /bin/echo ready
 ```
 
-Each run measures process creation through process exit with a monotonic clock. FastBoot writes one JSON result and one CSV file. The JSON includes every duration, exit code, and p50/p90/p99 summary. This is a command startup baseline, not yet a Firecracker guest-ready measurement. Commands inherit the terminal's standard input, output, and error streams.
+Each run measures process creation through process exit with `CLOCK_MONOTONIC_RAW` when the host provides it, falling back to `steady_clock` otherwise. FastBoot writes one JSON result and one CSV file. The JSON includes every duration, exit code, and p50/p90/p99 summary. This is a command startup baseline, not yet a Firecracker guest-ready measurement. Commands inherit the terminal's standard input, output, and error streams.
 
 ## Profile Firecracker cold starts
 

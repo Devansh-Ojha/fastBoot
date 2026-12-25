@@ -1,6 +1,7 @@
 #include "fastboot/profiler.hpp"
 #include "fastboot/firecracker.hpp"
 #include "fastboot/compare.hpp"
+#include "fastboot/clock.hpp"
 
 #include <chrono>
 #include <cerrno>
@@ -21,8 +22,6 @@
 #include <unistd.h>
 
 namespace {
-using Clock = std::chrono::steady_clock;
-
 std::string json_escape(const std::string& value) {
   std::string out;
   for (unsigned char c : value) {
@@ -121,11 +120,10 @@ int profile(int argc, char** argv) {
   std::vector<fastboot::RunSample> samples;
   samples.reserve(runs);
   for (std::size_t i = 0; i < runs; ++i) {
-    const auto start = Clock::now();
+    const auto start = fastboot::monotonic_ns();
     const int code = run_child(command);
-    const auto end = Clock::now();
-    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-    samples.push_back({static_cast<std::uint64_t>(ns), code});
+    const auto ns = fastboot::monotonic_ns() - start;
+    samples.push_back({ns, code});
     std::cerr << "run " << (i + 1) << '/' << runs << ": " << ns << " ns, exit " << code << '\n';
   }
   const auto stats = fastboot::summarize(samples);
@@ -138,7 +136,7 @@ int profile(int argc, char** argv) {
   for (std::size_t i = 0; i < samples.size(); ++i)
     csv << (i + 1) << ',' << samples[i].duration_ns << ',' << samples[i].exit_code << '\n';
   json << "{\n  \"schema_version\": 1,\n  \"kind\": \"process_startup_profile\",\n"
-       << "  \"clock\": \"steady_clock\",\n  \"command\": [";
+       << "  \"clock\": \"" << fastboot::clock_name() << "\",\n  \"command\": [";
   for (std::size_t i = 0; i < command.size(); ++i)
     json << (i ? ", " : "") << '"' << json_escape(command[i]) << '"';
   json << "],\n  \"runs\": [\n";
