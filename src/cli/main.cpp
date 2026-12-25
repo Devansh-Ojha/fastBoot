@@ -159,6 +159,7 @@ int firecracker_profile(int argc, char** argv) {
   std::string prefix = "fastboot-firecracker";
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
+    if (arg == "--wait-ready") { config.wait_guest_ready = true; continue; }
     if (i + 1 >= argc) { std::cerr << "Missing value for " << arg << '\n'; return 2; }
     const std::string value = argv[++i];
     try {
@@ -166,6 +167,12 @@ int firecracker_profile(int argc, char** argv) {
       else if (arg == "--rootfs") config.rootfs = value;
       else if (arg == "--firecracker") config.binary = value;
       else if (arg == "--boot-args") config.boot_args = value;
+      else if (arg == "--ready-timeout-ms") {
+        const auto timeout = parse_unsigned(value);
+        if (timeout == 0 || timeout > static_cast<std::uint64_t>(std::numeric_limits<std::chrono::milliseconds::rep>::max()))
+          throw std::out_of_range("ready timeout out of range");
+        config.ready_timeout = std::chrono::milliseconds(timeout);
+      }
       else if (arg == "--out") prefix = value;
       else if (arg == "--runs") runs = static_cast<std::size_t>(parse_unsigned(value));
       else if (arg == "--vcpus") {
@@ -190,7 +197,7 @@ int firecracker_profile(int argc, char** argv) {
   try {
     for (std::size_t i = 0; i < runs; ++i) {
       auto result = fastboot::launch_firecracker(config);
-      std::cerr << "run " << (i + 1) << '/' << runs << ": instance-start=" << result.total_ns << " ns\n";
+      std::cerr << "run " << (i + 1) << '/' << runs << ": ready=" << result.total_ns << " ns\n";
       results.push_back(std::move(result));
     }
   } catch (const std::exception& error) {
@@ -213,8 +220,8 @@ int firecracker_profile(int argc, char** argv) {
   struct utsname host{};
   const bool have_host = uname(&host) == 0;
   json << "{\n  \"schema_version\": 1,\n  \"kind\": \"firecracker_cold_start\",\n"
-       << "  \"ready_phase\": \"instance_start_api_response\",\n"
-       << "  \"guest_ready_measured\": false,\n"
+       << "  \"ready_phase\": \"" << (config.wait_guest_ready ? "workload_ready_vsock_marker" : "instance_start_api_response") << "\",\n"
+       << "  \"guest_ready_measured\": " << (config.wait_guest_ready ? "true" : "false") << ",\n"
        << "  \"host\": {\"os\": \"" << (have_host ? json_escape(host.sysname) : "unknown")
        << "\", \"kernel_release\": \"" << (have_host ? json_escape(host.release) : "unknown")
        << "\", \"machine\": \"" << (have_host ? json_escape(host.machine) : "unknown") << "\"},\n"

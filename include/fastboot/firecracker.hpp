@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@ struct PhaseSample {
 struct FirecrackerRun {
   std::vector<PhaseSample> phases;
   std::uint64_t total_ns{};
+  bool guest_ready_measured{false};
 };
 
 struct FirecrackerConfig {
@@ -24,6 +26,8 @@ struct FirecrackerConfig {
   std::string boot_args{"console=ttyS0 reboot=k panic=1 pci=off"};
   std::uint32_t vcpus{1};
   std::uint64_t mem_mib{128};
+  bool wait_guest_ready{false};
+  std::chrono::milliseconds ready_timeout{60000};
 };
 
 FirecrackerRun launch_firecracker(const FirecrackerConfig& config);

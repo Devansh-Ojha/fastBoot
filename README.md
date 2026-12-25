@@ -36,11 +36,21 @@ On a Linux host with `/dev/kvm`, Firecracker on `PATH`, and a bootable kernel an
   --runs 30 --vcpus 1 --mem-mib 256 --out out/cold-start
 ```
 
-Each run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Use this result to inspect host/VMM startup phases until a guest agent is available in the image.
+Each run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. By default, `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Add `--wait-ready` to measure through the guest workload marker instead.
+
+For workload-ready timing, add the Linux `fastboot-guest-agent` binary to the guest rootfs and start it from the guest's init sequence. The workload should create the configured ready file only after it can serve work:
+
+```sh
+# In the guest init script, after mounting /run:
+/usr/bin/fastboot-guest-agent --ready-file /run/fastboot-ready &
+# The workload creates /run/fastboot-ready at its actual readiness point.
+```
+
+Then add `--wait-ready` to `fc-prof`. FastBoot configures Firecracker vsock and waits for the agent's `workload_ready` marker. The guest agent uses vsock port 52 by default. The host profile records the arrival time using its monotonic clock, so guest/host clock synchronization is not needed for the total time-to-ready measurement. Set `--ready-timeout-ms` to change the deadline.
 
 ## Current scope
 
-The repository is being built in the order described by the design document. The CLI and generic command profiler are usable without KVM. Firecracker orchestration now covers cold VMM start through the `InstanceStart` API response. Guest readiness markers, networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.
+The repository is being built in the order described by the design document. The CLI and generic command profiler are usable without KVM. Firecracker orchestration covers cold VMM start and optionally guest workload readiness through a vsock marker. Networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.
 
 ## License
 

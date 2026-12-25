@@ -1,10 +1,13 @@
 #include "fastboot/firecracker.hpp"
 
 #include <chrono>
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <memory>
+#include <poll.h>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -16,6 +19,7 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 namespace fastboot {
 namespace {
@@ -37,6 +41,89 @@ std::string json_escape(const std::string& value) {
     else if (c >= 0x20) out += static_cast<char>(c);
   }
   return out;
+}
+
+class ReadyListener {
+ public:
+  explicit ReadyListener(const std::string& base_path) : socket_path_(base_path + "_52") {
+    fd_ = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd_ < 0) throw std::runtime_error(std::string("Could not create vsock marker socket: ") + std::strerror(errno));
+    fcntl(fd_, F_SETFD, FD_CLOEXEC);
+#ifdef SO_NOSIGPIPE
+    const int no_sigpipe = 1;
+    setsockopt(fd_, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
+#endif
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    if (socket_path_.size() >= sizeof(address.sun_path)) {
+      close(fd_);
+      fd_ = -1;
+      throw std::runtime_error("Guest marker socket path is too long");
+    }
+    std::memcpy(address.sun_path, socket_path_.c_str(), socket_path_.size() + 1);
+    if (bind(fd_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0 || listen(fd_, 4) < 0) {
+      const std::string message = std::string("Could not listen for guest markers: ") + std::strerror(errno);
+      close(fd_);
+      fd_ = -1;
+      throw std::runtime_error(message);
+    }
+  }
+  ~ReadyListener() {
+    if (fd_ >= 0) close(fd_);
+    if (!socket_path_.empty()) unlink(socket_path_.c_str());
+  }
+  ReadyListener(const ReadyListener&) = delete;
+  ReadyListener& operator=(const ReadyListener&) = delete;
+  int fd() const { return fd_; }
+
+ private:
+  int fd_{-1};
+  std::string socket_path_;
+};
+
+bool receive_guest_ready(ReadyListener& listener, Clock::time_point origin,
+                        std::chrono::milliseconds timeout, std::uint64_t start_ns,
+                        FirecrackerRun& result) {
+  const auto deadline = Clock::now() + timeout;
+  auto remaining_ms = [&]() {
+    const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+    return static_cast<int>(std::max<std::int64_t>(0, remaining));
+  };
+  pollfd server{listener.fd(), POLLIN, 0};
+  if (poll(&server, 1, remaining_ms()) <= 0) return false;
+  const int client = accept(listener.fd(), nullptr, nullptr);
+  if (client < 0) return false;
+  std::string pending;
+  char buffer[512];
+  bool ready = false;
+  while (!ready) {
+    pollfd connection{client, POLLIN, 0};
+    if (poll(&connection, 1, remaining_ms()) <= 0) break;
+    const ssize_t count = recv(client, buffer, sizeof(buffer), 0);
+    if (count <= 0) {
+      if (count < 0 && errno == EINTR) continue;
+      break;
+    }
+    pending.append(buffer, static_cast<std::size_t>(count));
+    for (;;) {
+      const auto newline = pending.find('\n');
+      if (newline == std::string::npos) break;
+      const std::string marker = pending.substr(0, newline);
+      pending.erase(0, newline + 1);
+      const auto marker_ns = since(origin);
+      if (marker == "agent_start") {
+        result.phases.push_back({"guest_agent_start", start_ns, marker_ns});
+      } else if (marker == "workload_ready") {
+        result.phases.push_back({"workload_ready", start_ns, marker_ns});
+        result.total_ns = marker_ns;
+        result.guest_ready_measured = true;
+        ready = true;
+        break;
+      }
+    }
+  }
+  close(client);
+  return ready;
 }
 
 std::string read_response(int fd) {
@@ -138,6 +225,8 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
   if (!mkdtemp(directory.data())) throw std::runtime_error(std::string("mkdtemp failed: ") + std::strerror(errno));
   const std::string workdir(directory.data());
   const std::string socket_path = workdir + "/api.sock";
+  std::unique_ptr<ReadyListener> guest_listener;
+  if (config.wait_guest_ready) guest_listener = std::make_unique<ReadyListener>(workdir + "/guest-vsock");
   const TimePoint origin = Clock::now();
   pid_t pid = fork();
   if (pid < 0) {
@@ -161,11 +250,20 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
     api_put(socket_path, "/boot-source", "{\"kernel_image_path\":\"" + json_escape(kernel) + "\",\"boot_args\":\"" + json_escape(config.boot_args) + "\"}");
     api_put(socket_path, "/drives/rootfs", "{\"drive_id\":\"rootfs\",\"path_on_host\":\"" + json_escape(rootfs) +
             "\",\"is_root_device\":true,\"is_read_only\":false}");
+    if (guest_listener) {
+      api_put(socket_path, "/vsock", "{\"guest_cid\":3,\"uds_path\":\"" + json_escape(workdir + "/guest-vsock") + "\"}");
+    }
     result.phases.push_back({"vmm_configure", config_start, since(origin)});
     const auto start_begin = since(origin);
     api_put(socket_path, "/actions", "{\"action_type\":\"InstanceStart\"}");
-    result.phases.push_back({"instance_start", start_begin, since(origin)});
+    const auto instance_start_end = since(origin);
+    result.phases.push_back({"instance_start", start_begin, instance_start_end});
     result.total_ns = since(origin);
+    if (guest_listener) {
+      if (!receive_guest_ready(*guest_listener, origin, config.ready_timeout, instance_start_end, result)) {
+        throw std::runtime_error("Timed out waiting for guest workload_ready marker over vsock");
+      }
+    }
   } catch (...) {
     stop_child(pid);
     std::filesystem::remove_all(workdir);
