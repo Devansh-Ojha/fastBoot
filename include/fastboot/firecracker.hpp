@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fastboot {
+
+struct PhaseSample {
+  std::string name;
+  std::uint64_t start_ns{};
+  std::uint64_t end_ns{};
+};
+
+struct FirecrackerRun {
+  std::vector<PhaseSample> phases;
+  std::uint64_t total_ns{};
+};
+
+struct FirecrackerConfig {
+  std::string binary{"firecracker"};
+  std::string kernel;
+  std::string rootfs;
+  std::string boot_args{"console=ttyS0 reboot=k panic=1 pci=off"};
+  std::uint32_t vcpus{1};
+  std::uint64_t mem_mib{128};
+};
+
+FirecrackerRun launch_firecracker(const FirecrackerConfig& config);
+
+}  // namespace fastboot

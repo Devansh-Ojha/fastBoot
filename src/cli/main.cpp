@@ -1,13 +1,19 @@
 #include "fastboot/profiler.hpp"
+#include "fastboot/firecracker.hpp"
 
 #include <chrono>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
+#include <sys/utsname.h>
 
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -36,7 +42,15 @@ void usage(std::ostream& out) {
       << "Usage:\n"
       << "  fastboot doctor\n"
       << "  fastboot prof --runs N --out PREFIX -- COMMAND [ARG ...]\n\n"
+      << "  fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [options]\n\n"
       << "Profiles repeated process startup and writes PREFIX.json and PREFIX.csv.\n";
+}
+
+std::uint64_t parse_unsigned(const std::string& value) {
+  std::size_t consumed = 0;
+  const auto parsed = std::stoull(value, &consumed);
+  if (consumed != value.size()) throw std::invalid_argument("trailing characters");
+  return parsed;
 }
 
 int run_child(const std::vector<std::string>& command) {
@@ -52,7 +66,13 @@ int run_child(const std::vector<std::string>& command) {
     _exit(127);
   }
   int status = 0;
-  while (waitpid(pid, &status, 0) < 0) {}
+  for (;;) {
+    const pid_t waited = waitpid(pid, &status, 0);
+    if (waited == pid) break;
+    if (waited < 0 && errno == EINTR) continue;
+    perror("waitpid");
+    return 127;
+  }
   if (WIFEXITED(status)) return WEXITSTATUS(status);
   if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
   return 127;
@@ -132,6 +152,99 @@ int profile(int argc, char** argv) {
             << " ns p99=" << stats.p99_ns << " ns\n";
   return 0;
 }
+
+int firecracker_profile(int argc, char** argv) {
+  fastboot::FirecrackerConfig config;
+  std::size_t runs = 1;
+  std::string prefix = "fastboot-firecracker";
+  for (int i = 2; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (i + 1 >= argc) { std::cerr << "Missing value for " << arg << '\n'; return 2; }
+    const std::string value = argv[++i];
+    try {
+      if (arg == "--kernel") config.kernel = value;
+      else if (arg == "--rootfs") config.rootfs = value;
+      else if (arg == "--firecracker") config.binary = value;
+      else if (arg == "--boot-args") config.boot_args = value;
+      else if (arg == "--out") prefix = value;
+      else if (arg == "--runs") runs = static_cast<std::size_t>(parse_unsigned(value));
+      else if (arg == "--vcpus") {
+        const auto count = parse_unsigned(value);
+        if (count > std::numeric_limits<std::uint32_t>::max()) throw std::out_of_range("vCPUs out of range");
+        config.vcpus = static_cast<std::uint32_t>(count);
+      }
+      else if (arg == "--mem-mib") config.mem_mib = parse_unsigned(value);
+      else { std::cerr << "Unknown option: " << arg << '\n'; return 2; }
+    } catch (...) { std::cerr << "Invalid value for " << arg << ": " << value << '\n'; return 2; }
+  }
+  if (config.kernel.empty() || config.rootfs.empty() || runs == 0 || runs > 10000) {
+    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
+    return 2;
+  }
+  if (!std::filesystem::exists("/dev/kvm")) {
+    std::cerr << "fc-prof requires Linux access to /dev/kvm. Run 'fastboot doctor' for host details.\n";
+    return 2;
+  }
+  std::vector<fastboot::FirecrackerRun> results;
+  results.reserve(runs);
+  try {
+    for (std::size_t i = 0; i < runs; ++i) {
+      auto result = fastboot::launch_firecracker(config);
+      std::cerr << "run " << (i + 1) << '/' << runs << ": instance-start=" << result.total_ns << " ns\n";
+      results.push_back(std::move(result));
+    }
+  } catch (const std::exception& error) {
+    std::cerr << "Firecracker profile failed: " << error.what() << '\n';
+    return 1;
+  }
+  const std::filesystem::path base(prefix);
+  if (!base.parent_path().empty()) std::filesystem::create_directories(base.parent_path());
+  std::ofstream csv(prefix + ".csv");
+  std::ofstream json(prefix + ".json");
+  if (!csv || !json) { std::cerr << "Could not create output files for " << prefix << '\n'; return 1; }
+  csv << "run,phase,start_ns,end_ns,duration_ns\n";
+  std::map<std::string, std::vector<fastboot::RunSample>> phase_stats;
+  for (std::size_t i = 0; i < results.size(); ++i) {
+    for (const auto& phase : results[i].phases) {
+      csv << i + 1 << ',' << phase.name << ',' << phase.start_ns << ',' << phase.end_ns << ',' << phase.end_ns - phase.start_ns << '\n';
+      phase_stats[phase.name].push_back({phase.end_ns - phase.start_ns, 0});
+    }
+  }
+  struct utsname host{};
+  const bool have_host = uname(&host) == 0;
+  json << "{\n  \"schema_version\": 1,\n  \"kind\": \"firecracker_cold_start\",\n"
+       << "  \"ready_phase\": \"instance_start_api_response\",\n"
+       << "  \"guest_ready_measured\": false,\n"
+       << "  \"host\": {\"os\": \"" << (have_host ? json_escape(host.sysname) : "unknown")
+       << "\", \"kernel_release\": \"" << (have_host ? json_escape(host.release) : "unknown")
+       << "\", \"machine\": \"" << (have_host ? json_escape(host.machine) : "unknown") << "\"},\n"
+       << "  \"config\": {\"firecracker_binary\": \"" << json_escape(config.binary)
+       << "\", \"kernel\": \"" << json_escape(config.kernel)
+       << "\", \"rootfs\": \"" << json_escape(config.rootfs)
+       << "\", \"boot_args\": \"" << json_escape(config.boot_args) << "\", \"vcpus\": " << config.vcpus
+       << ", \"mem_mib\": " << config.mem_mib << "},\n  \"runs\": [\n";
+  for (std::size_t i = 0; i < results.size(); ++i) {
+    json << "    {\"total_ns\": " << results[i].total_ns << ", \"phases\": [";
+    for (std::size_t j = 0; j < results[i].phases.size(); ++j) {
+      const auto& phase = results[i].phases[j];
+      json << (j ? ", " : "") << "{\"name\": \"" << phase.name << "\", \"start_ns\": "
+           << phase.start_ns << ", \"end_ns\": " << phase.end_ns << '}';
+    }
+    json << "]}" << (i + 1 == results.size() ? "\n" : ",\n");
+  }
+  for (const auto& result : results) phase_stats["total"].push_back({result.total_ns, 0});
+  json << "  ],\n  \"summary_ns\": {\n";
+  std::size_t index = 0;
+  for (const auto& [name, samples] : phase_stats) {
+    const auto summary = fastboot::summarize(samples);
+    json << "    \"" << name << "\": {\"p50\": " << summary.p50_ns << ", \"p90\": "
+         << summary.p90_ns << ", \"p99\": " << summary.p99_ns << "}"
+         << (++index == phase_stats.size() ? "\n" : ",\n");
+  }
+  json << "  }\n}\n";
+  std::cout << "Wrote " << prefix << ".json and " << prefix << ".csv\n";
+  return 0;
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -142,6 +255,7 @@ int main(int argc, char** argv) {
   const std::string subcommand = argv[1];
   if (subcommand == "doctor") return doctor();
   if (subcommand == "prof") return profile(argc, argv);
+  if (subcommand == "fc-prof") return firecracker_profile(argc, argv);
   std::cerr << "Unknown subcommand: " << subcommand << '\n';
   usage(std::cerr);
   return 2;

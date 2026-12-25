@@ -27,9 +27,20 @@ The command reports Linux, `/dev/kvm`, and Firecracker availability. It exits wi
 
 Each run measures process creation through process exit with a monotonic clock. FastBoot writes one JSON result and one CSV file. The JSON includes every duration, exit code, and p50/p90/p99 summary. This is a command startup baseline, not yet a Firecracker guest-ready measurement. Commands inherit the terminal's standard input, output, and error streams.
 
+## Profile Firecracker cold starts
+
+On a Linux host with `/dev/kvm`, Firecracker on `PATH`, and a bootable kernel and rootfs:
+
+```sh
+./build/fastboot fc-prof --kernel images/vmlinux --rootfs images/rootfs.ext4 \
+  --runs 30 --vcpus 1 --mem-mib 256 --out out/cold-start
+```
+
+Each run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Use this result to inspect host/VMM startup phases until a guest agent is available in the image.
+
 ## Current scope
 
-The repository is being built in the order described by the design document. The initial CLI is intentionally usable without KVM so report formats and host tooling can be developed on a Mac. Firecracker API orchestration, guest readiness markers, networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.
+The repository is being built in the order described by the design document. The CLI and generic command profiler are usable without KVM. Firecracker orchestration now covers cold VMM start through the `InstanceStart` API response. Guest readiness markers, networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.
 
 ## License
 
