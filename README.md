@@ -1,5 +1,7 @@
 # FastBoot
 
+The CI build matrix covers GCC and Clang on Linux and Clang on macOS in [GitHub Actions](.github/workflows/ci.yml).
+
 FastBoot is a C++20 toolkit for measuring and reducing Firecracker microVM startup latency. The first milestone provides a small host diagnostic command and a repeatable process startup profiler. It runs on macOS for development; VM and KVM checks require Linux.
 
 ## Build
@@ -38,7 +40,7 @@ On a Linux host with `/dev/kvm`, Firecracker on `PATH`, and a bootable kernel an
   --runs 30 --vcpus 1 --mem-mib 256 --out out/cold-start
 ```
 
-FastBoot discards one sequential warmup run by default (`--warmups 0` disables it). Each measured run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. `--concurrency N` runs up to N launches at once; use 1 for sequential runs and 100 for a 100-way burst (the run count must be at least the concurrency). The JSON records warmups and concurrency. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. By default, `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Add `--wait-ready` to measure through the guest workload marker instead.
+FastBoot discards one sequential warmup run by default (`--warmups 0` disables it). Each measured run starts a fresh Firecracker process, configures the machine, kernel, and root drive through the API socket, issues `InstanceStart`, then tears the process down. `--concurrency N` runs up to N launches at once; use 1 for sequential runs and 100 for a 100-way burst (the run count must be at least the concurrency). `--cache-state warm` leaves image page cache alone; `--cache-state cold` asks Linux to discard cached pages for the kernel and rootfs before each run. This is targeted file advice, not a global page-cache drop. The JSON records warmups, concurrency, and cache policy. The JSON and CSV contain `vmm_spawn`, `vmm_configure`, `instance_start`, and `teardown` spans. By default, `total_ns` ends when Firecracker acknowledges `InstanceStart`; it does not represent guest or workload readiness. Add `--wait-ready` to measure through the guest workload marker instead.
 
 For workload-ready timing, add the Linux `fastboot-guest-agent` binary to the guest rootfs and start it from the guest's init sequence. The workload should create the configured ready file only after it can serve work:
 

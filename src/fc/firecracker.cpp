@@ -208,6 +208,20 @@ void stop_child(pid_t pid) {
   kill(pid, SIGKILL);
   while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
 }
+
+void prepare_image_cache(const std::string& path, bool cold) {
+  if (!cold) return;
+#if defined(__linux__) && defined(POSIX_FADV_DONTNEED)
+  const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) throw std::runtime_error("Could not open image for cache advice: " + path + ": " + std::strerror(errno));
+  const int advised = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+  close(fd);
+  if (advised != 0) throw std::runtime_error("Could not request cold image cache for " + path + ": " + std::strerror(advised));
+#else
+  (void)path;
+  throw std::runtime_error("cold image-cache mode requires Linux posix_fadvise support");
+#endif
+}
 }  // namespace
 
 FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
@@ -216,6 +230,8 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
   const auto rootfs = std::filesystem::absolute(config.rootfs).string();
   if (!std::filesystem::is_regular_file(kernel)) throw std::runtime_error("Kernel image does not exist: " + kernel);
   if (!std::filesystem::is_regular_file(rootfs)) throw std::runtime_error("Rootfs image does not exist: " + rootfs);
+  prepare_image_cache(kernel, config.cold_image_cache);
+  prepare_image_cache(rootfs, config.cold_image_cache);
 
   std::string pattern = (std::filesystem::temp_directory_path() / "fastboot-XXXXXX").string();
   std::vector<char> directory(pattern.begin(), pattern.end());

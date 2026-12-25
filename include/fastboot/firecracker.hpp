@@ -28,6 +28,7 @@ struct FirecrackerConfig {
   std::uint64_t mem_mib{128};
   bool wait_guest_ready{false};
   std::chrono::milliseconds ready_timeout{60000};
+  bool cold_image_cache{false};
 };
 
 FirecrackerRun launch_firecracker(const FirecrackerConfig& config);

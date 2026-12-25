@@ -210,6 +210,11 @@ int firecracker_profile(int argc, char** argv) {
           throw std::out_of_range("ready timeout out of range");
         config.ready_timeout = std::chrono::milliseconds(timeout);
       }
+      else if (arg == "--cache-state") {
+        if (value == "warm") config.cold_image_cache = false;
+        else if (value == "cold") config.cold_image_cache = true;
+        else throw std::invalid_argument("cache state must be warm or cold");
+      }
       else if (arg == "--out") prefix = value;
       else if (arg == "--runs") runs = static_cast<std::size_t>(parse_unsigned(value));
       else if (arg == "--warmups") warmups = static_cast<std::size_t>(parse_unsigned(value));
@@ -225,7 +230,7 @@ int firecracker_profile(int argc, char** argv) {
   }
   if (config.kernel.empty() || config.rootfs.empty() || runs == 0 || runs > 10000 ||
       concurrency == 0 || concurrency > 1000 || concurrency > runs || warmups > 1000) {
-    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--warmups N] [--concurrency N] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
+    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--warmups N] [--concurrency N] [--cache-state warm|cold] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
     return 2;
   }
   if (access("/dev/kvm", R_OK | W_OK) != 0) {
@@ -292,7 +297,8 @@ int firecracker_profile(int argc, char** argv) {
        << "\", \"kernel\": \"" << json_escape(config.kernel)
        << "\", \"rootfs\": \"" << json_escape(config.rootfs)
        << "\", \"boot_args\": \"" << json_escape(config.boot_args) << "\", \"vcpus\": " << config.vcpus
-       << ", \"mem_mib\": " << config.mem_mib << "},\n"
+       << ", \"mem_mib\": " << config.mem_mib << ", \"cache_state\": \""
+       << (config.cold_image_cache ? "cold_advice" : "warm") << "\"},\n"
        << "  \"warmups_discarded\": " << warmups << ",\n"
        << "  \"concurrency\": " << concurrency << ",\n  \"runs\": [\n";
   for (std::size_t i = 0; i < results.size(); ++i) {
