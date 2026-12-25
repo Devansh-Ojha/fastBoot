@@ -66,6 +66,8 @@ To print the percentiles for a single result:
 ./build/fastboot report out/cold-start.json
 ```
 
+The versioned JSON contract is documented in [docs/results.md](docs/results.md) and [schemas/results.schema.json](schemas/results.schema.json).
+
 ## Current scope
 
 The repository is being built in the order described by the design document. The CLI and generic command profiler are usable without KVM. Firecracker orchestration covers cold VMM start and optionally guest workload readiness through a vsock marker. Networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.

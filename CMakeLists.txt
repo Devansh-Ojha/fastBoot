@@ -11,6 +11,8 @@ target_include_directories(fastboot PRIVATE include)
 target_compile_options(fastboot PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(fastboot PRIVATE Threads::Threads)
 install(TARGETS fastboot RUNTIME DESTINATION bin)
+install(DIRECTORY schemas/ DESTINATION share/fastboot/schemas)
+install(DIRECTORY docs/ DESTINATION share/fastboot/docs)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(fastboot-guest-agent src/guest/agent.cpp)

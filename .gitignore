@@ -2,3 +2,4 @@
 /out/
 *.csv
 *.json
+!/schemas/*.json

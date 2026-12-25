@@ -1,0 +1,133 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/Devansh-Ojha/fastBoot/blob/main/schemas/results.schema.json",
+  "title": "FastBoot result",
+  "oneOf": [
+    { "$ref": "#/definitions/processProfile" },
+    { "$ref": "#/definitions/firecrackerProfile" }
+  ],
+  "definitions": {
+    "environment": {
+      "type": "object",
+      "required": ["os", "kernel_release", "machine", "cpu_model", "kvm_access", "hugepages_total", "hugepages_size_kb", "nested_virtualization", "firecracker_version"],
+      "properties": {
+        "os": { "type": "string" },
+        "kernel_release": { "type": "string" },
+        "machine": { "type": "string" },
+        "cpu_model": { "type": "string" },
+        "kvm_access": { "type": "string" },
+        "hugepages_total": { "type": "string" },
+        "hugepages_size_kb": { "type": "string" },
+        "nested_virtualization": { "type": "string" },
+        "firecracker_version": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "summary": {
+      "type": "object",
+      "required": ["p50", "p90", "p99"],
+      "properties": {
+        "p50": { "type": "integer", "minimum": 0 },
+        "p90": { "type": "integer", "minimum": 0 },
+        "p99": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "phase": {
+      "type": "object",
+      "required": ["name", "start_ns", "end_ns"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "start_ns": { "type": "integer", "minimum": 0 },
+        "end_ns": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "processProfile": {
+      "type": "object",
+      "required": ["schema_version", "kind", "clock", "command", "environment", "warmups_discarded", "runs", "summary_ns"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "kind": { "const": "process_startup_profile" },
+        "clock": { "type": "string" },
+        "command": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "environment": { "$ref": "#/definitions/environment" },
+        "warmups_discarded": { "type": "integer", "minimum": 0 },
+        "runs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["duration_ns", "exit_code"],
+            "properties": {
+              "duration_ns": { "type": "integer", "minimum": 0 },
+              "exit_code": { "type": "integer" }
+            },
+            "additionalProperties": true
+          }
+        },
+        "summary_ns": {
+          "type": "object",
+          "required": ["min", "mean", "p50", "p90", "p99", "max"],
+          "properties": {
+            "min": { "type": "integer", "minimum": 0 },
+            "mean": { "type": "number", "minimum": 0 },
+            "p50": { "type": "integer", "minimum": 0 },
+            "p90": { "type": "integer", "minimum": 0 },
+            "p99": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "firecrackerProfile": {
+      "type": "object",
+      "required": ["schema_version", "kind", "ready_phase", "guest_ready_measured", "environment", "config", "warmups_discarded", "concurrency", "runs", "summary_ns"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "kind": { "const": "firecracker_cold_start" },
+        "ready_phase": { "type": "string" },
+        "guest_ready_measured": { "type": "boolean" },
+        "environment": { "$ref": "#/definitions/environment" },
+        "config": {
+          "type": "object",
+          "required": ["firecracker_binary", "kernel", "rootfs", "boot_args", "vcpus", "mem_mib", "cache_state"],
+          "properties": {
+            "firecracker_binary": { "type": "string" },
+            "kernel": { "type": "string" },
+            "rootfs": { "type": "string" },
+            "boot_args": { "type": "string" },
+            "vcpus": { "type": "integer", "minimum": 1 },
+            "mem_mib": { "type": "integer", "minimum": 1 },
+            "cache_state": { "enum": ["warm", "cold_advice"] }
+          },
+          "additionalProperties": true
+        },
+        "warmups_discarded": { "type": "integer", "minimum": 0 },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "runs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["total_ns", "phases"],
+            "properties": {
+              "total_ns": { "type": "integer", "minimum": 0 },
+              "phases": { "type": "array", "items": { "$ref": "#/definitions/phase" } }
+            },
+            "additionalProperties": true
+          }
+        },
+        "summary_ns": {
+          "type": "object",
+          "patternProperties": { ".+": { "$ref": "#/definitions/summary" } },
+          "minProperties": 1,
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
