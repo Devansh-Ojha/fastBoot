@@ -48,6 +48,14 @@ For workload-ready timing, add the Linux `fastboot-guest-agent` binary to the gu
 
 Then add `--wait-ready` to `fc-prof`. FastBoot configures Firecracker vsock and waits for the agent's `workload_ready` marker. The guest agent uses vsock port 52 by default. The host profile records the arrival time using its monotonic clock, so guest/host clock synchronization is not needed for the total time-to-ready measurement. Set `--ready-timeout-ms` to change the deadline.
 
+## Compare results
+
+```sh
+./build/fastboot compare out/baseline.json out/optimized.json
+```
+
+The comparison reports p50, p90, and p99 for total startup and, for Firecracker profiles, each recorded phase. The p50 change is relative to the baseline; a negative percentage means the candidate was faster. Both files must use the same supported result kind and schema version.
+
 ## Current scope
 
 The repository is being built in the order described by the design document. The CLI and generic command profiler are usable without KVM. Firecracker orchestration covers cold VMM start and optionally guest workload readiness through a vsock marker. Networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.

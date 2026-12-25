@@ -1,5 +1,6 @@
 #include "fastboot/profiler.hpp"
 #include "fastboot/firecracker.hpp"
+#include "fastboot/compare.hpp"
 
 #include <chrono>
 #include <cerrno>
@@ -43,6 +44,7 @@ void usage(std::ostream& out) {
       << "  fastboot doctor\n"
       << "  fastboot prof --runs N --out PREFIX -- COMMAND [ARG ...]\n\n"
       << "  fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [options]\n\n"
+      << "  fastboot compare BASELINE.json CANDIDATE.json\n\n"
       << "Profiles repeated process startup and writes PREFIX.json and PREFIX.csv.\n";
 }
 
@@ -263,6 +265,10 @@ int main(int argc, char** argv) {
   if (subcommand == "doctor") return doctor();
   if (subcommand == "prof") return profile(argc, argv);
   if (subcommand == "fc-prof") return firecracker_profile(argc, argv);
+  if (subcommand == "compare") {
+    if (argc != 4) { usage(std::cerr); return 2; }
+    return fastboot::compare_reports(argv[2], argv[3]);
+  }
   std::cerr << "Unknown subcommand: " << subcommand << '\n';
   usage(std::cerr);
   return 2;
