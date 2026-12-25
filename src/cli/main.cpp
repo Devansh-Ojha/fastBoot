@@ -181,6 +181,8 @@ int profile(int argc, char** argv) {
   json << "  ],\n  \"summary_ns\": {\"min\": " << stats.min_ns << ", \"mean\": "
        << std::fixed << std::setprecision(0) << stats.mean_ns << ", \"p50\": " << stats.p50_ns
        << ", \"p90\": " << stats.p90_ns << ", \"p99\": " << stats.p99_ns
+       << ", \"median_ci95_low\": " << stats.median_ci95_low_ns
+       << ", \"median_ci95_high\": " << stats.median_ci95_high_ns
        << ", \"max\": " << stats.max_ns << "}\n}\n";
   std::cout << "Wrote " << prefix << ".json and " << prefix << ".csv\n"
             << "p50=" << stats.p50_ns << " ns p90=" << stats.p90_ns
@@ -316,7 +318,9 @@ int firecracker_profile(int argc, char** argv) {
   for (const auto& [name, samples] : phase_stats) {
     const auto summary = fastboot::summarize(samples);
     json << "    \"" << name << "\": {\"p50\": " << summary.p50_ns << ", \"p90\": "
-         << summary.p90_ns << ", \"p99\": " << summary.p99_ns << "}"
+         << summary.p90_ns << ", \"p99\": " << summary.p99_ns
+         << ", \"median_ci95_low\": " << summary.median_ci95_low_ns
+         << ", \"median_ci95_high\": " << summary.median_ci95_high_ns << "}"
          << (++index == phase_stats.size() ? "\n" : ",\n");
   }
   json << "  }\n}\n";

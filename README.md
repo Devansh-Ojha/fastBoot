@@ -58,7 +58,7 @@ Then add `--wait-ready` to `fc-prof`. FastBoot configures Firecracker vsock and 
 ./build/fastboot compare out/baseline.json out/optimized.json
 ```
 
-The comparison reports p50, p90, and p99 for total startup and, for Firecracker profiles, each recorded phase. The p50 change is relative to the baseline; a negative percentage means the candidate was faster. Both files must use the same supported result kind and schema version.
+The comparison reports p50, p90, and p99 plus the median confidence interval for total startup and, for Firecracker profiles, each recorded phase. The p50 change is relative to the baseline; a negative percentage means the candidate was faster. Both files must use the same supported result kind, schema version, and readiness endpoint.
 
 To print the percentiles for a single result:
 
@@ -67,6 +67,13 @@ To print the percentiles for a single result:
 ```
 
 The versioned JSON contract is documented in [docs/results.md](docs/results.md) and [schemas/results.schema.json](schemas/results.schema.json).
+
+For a phase timeline image from a Firecracker result, install the plotting dependency and select a run:
+
+```sh
+python3 -m pip install -r requirements-analysis.txt
+python3 bench/plot_timeline.py out/cold-start.json --run 1 --out out/timeline.png
+```
 
 ## Current scope
 

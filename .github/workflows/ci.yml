@@ -29,6 +29,7 @@ jobs:
         run: cmake --build build --parallel
       - name: CLI smoke check
         run: |
+          python3 -m py_compile bench/plot_timeline.py
           ./build/fastboot --help
           ./build/fastboot prof --runs 2 --warmups 0 --out build/ci-smoke -- /usr/bin/true
           ./build/fastboot report build/ci-smoke.json

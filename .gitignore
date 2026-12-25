@@ -3,3 +3,5 @@
 *.csv
 *.json
 !/schemas/*.json
+__pycache__/
+*.png

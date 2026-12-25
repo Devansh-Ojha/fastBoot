@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -19,6 +20,8 @@ struct Summary {
   std::uint64_t p50_ns{};
   std::uint64_t p90_ns{};
   std::uint64_t p99_ns{};
+  std::uint64_t median_ci95_low_ns{};
+  std::uint64_t median_ci95_high_ns{};
 };
 
 inline std::uint64_t percentile(std::vector<std::uint64_t> values, double p) {
@@ -38,8 +41,13 @@ inline Summary summarize(const std::vector<RunSample>& samples) {
   }
   std::sort(durations.begin(), durations.end());
   if (durations.empty()) return {};
+  const auto center = static_cast<double>(durations.size() - 1) / 2.0;
+  const auto radius = durations.size() < 30 ? center : 0.98 * std::sqrt(static_cast<double>(durations.size()));
+  const auto lower = static_cast<std::size_t>(std::max(0.0, std::floor(center - radius)));
+  const auto upper = static_cast<std::size_t>(std::min(static_cast<double>(durations.size() - 1), std::ceil(center + radius)));
   return {durations.front(), durations.back(), static_cast<double>(total / durations.size()),
-          percentile(durations, 50), percentile(durations, 90), percentile(durations, 99)};
+          percentile(durations, 50), percentile(durations, 90), percentile(durations, 99),
+          durations[lower], durations[upper]};
 }
 
 }  // namespace fastboot

@@ -197,7 +197,10 @@ void print_metric(const std::string& label, const std::vector<RunSample>& before
             << std::setw(14) << b.p50_ns << std::setw(12) << std::fixed << std::setprecision(2)
             << change << "%\n"
             << std::left << std::setw(22) << "  p90 / p99" << std::right << std::setw(14) << a.p90_ns
-            << "/" << a.p99_ns << std::setw(14) << b.p90_ns << "/" << b.p99_ns << '\n';
+            << "/" << a.p99_ns << std::setw(14) << b.p90_ns << "/" << b.p99_ns << '\n'
+            << std::left << std::setw(22) << "  median 95% CI" << std::right
+            << std::setw(14) << a.median_ci95_low_ns << " - " << a.median_ci95_high_ns
+            << std::setw(14) << b.median_ci95_low_ns << " - " << b.median_ci95_high_ns << '\n';
 }
 }  // namespace
 
@@ -235,10 +238,11 @@ int show_report(const std::string& path) {
     std::cout << "FastBoot result: " << report.kind << "\n"
               << "runs: " << report.total.size() << "\n"
               << std::left << std::setw(24) << "metric" << std::right << std::setw(14) << "p50 (ns)"
-              << std::setw(14) << "p90 (ns)" << std::setw(14) << "p99 (ns)" << '\n';
+              << std::setw(14) << "p90 (ns)" << std::setw(14) << "p99 (ns)" << std::setw(30) << "median 95% CI (ns)" << '\n';
     auto row = [](const std::string& name, const Summary& summary) {
       std::cout << std::left << std::setw(24) << name << std::right << std::setw(14) << summary.p50_ns
-                << std::setw(14) << summary.p90_ns << std::setw(14) << summary.p99_ns << '\n';
+                << std::setw(14) << summary.p90_ns << std::setw(14) << summary.p99_ns
+                << std::setw(13) << summary.median_ci95_low_ns << " - " << summary.median_ci95_high_ns << '\n';
     };
     row("total", total);
     for (const auto& [name, samples] : report.phases) row(name, summarize(samples));
