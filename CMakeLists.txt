@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(fastboot src/cli/main.cpp src/fc/firecracker.cpp src/prof/compare.cpp)
+add_executable(fastboot src/cli/main.cpp src/fc/firecracker.cpp src/prof/compare.cpp src/prof/environment.cpp)
 target_include_directories(fastboot PRIVATE include)
 target_compile_options(fastboot PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(fastboot PRIVATE Threads::Threads)

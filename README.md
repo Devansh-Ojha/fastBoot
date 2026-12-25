@@ -17,7 +17,9 @@ make
 ./build/fastboot doctor
 ```
 
-The command reports Linux, `/dev/kvm`, and Firecracker availability. It exits with status 2 when KVM launch prerequisites are unavailable.
+The command reports Linux, `/dev/kvm`, and Firecracker availability. It exits with status 2 when a required launch prerequisite is unavailable.
+
+`doctor` also prints the CPU model, kernel release, hugepage pool, nested virtualization state, and Firecracker version when available. These values are captured in profile JSON so benchmark results retain their host context.
 
 ## Profile repeated process startup
 

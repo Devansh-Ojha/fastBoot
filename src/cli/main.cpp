@@ -2,6 +2,7 @@
 #include "fastboot/firecracker.hpp"
 #include "fastboot/compare.hpp"
 #include "fastboot/clock.hpp"
+#include "fastboot/environment.hpp"
 
 #include <chrono>
 #include <cerrno>
@@ -15,7 +16,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <sys/utsname.h>
 
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -81,17 +81,21 @@ int run_child(const std::vector<std::string>& command) {
 }
 
 int doctor() {
-  const bool linux = std::filesystem::exists("/proc/sys/kernel/osrelease");
-  const bool kvm = std::filesystem::exists("/dev/kvm");
+  const auto environment = fastboot::collect_environment();
+  const bool linux = environment.os == "Linux";
+  const bool kvm = environment.kvm_access == "available";
   std::cout << "FastBoot host check\n"
-            << "  platform: " << (linux ? "Linux" : "non-Linux") << '\n'
-            << "  /dev/kvm: " << (kvm ? "available" : "not available") << '\n'
-            << "  Firecracker: ";
-  const int found = std::system("command -v firecracker >/dev/null 2>&1");
-  std::cout << (found == 0 ? "found on PATH\n" : "not found on PATH\n");
+            << "  platform: " << environment.os << ' ' << environment.machine << '\n'
+            << "  kernel: " << environment.kernel_release << '\n'
+            << "  CPU: " << environment.cpu_model << '\n'
+            << "  /dev/kvm: " << environment.kvm_access << '\n'
+            << "  Firecracker: " << environment.firecracker_version << '\n'
+            << "  huge pages: " << environment.hugepages_total << " pages of "
+            << environment.hugepages_size_kb << " kB\n"
+            << "  nested virtualization: " << environment.nested_virtualization << '\n';
   if (!linux) std::cout << "  note: VM launch features require a Linux host with KVM.\n";
   if (linux && !kvm) std::cout << "  note: grant this user access to /dev/kvm to run microVMs.\n";
-  return linux && kvm ? 0 : 2;
+  return linux && kvm && environment.firecracker_version != "unavailable" ? 0 : 2;
 }
 
 int profile(int argc, char** argv) {
@@ -140,7 +144,17 @@ int profile(int argc, char** argv) {
        << "  \"clock\": \"" << fastboot::clock_name() << "\",\n  \"command\": [";
   for (std::size_t i = 0; i < command.size(); ++i)
     json << (i ? ", " : "") << '"' << json_escape(command[i]) << '"';
-  json << "],\n  \"runs\": [\n";
+  const auto environment = fastboot::collect_environment();
+  json << "],\n  \"environment\": {\"os\": \"" << json_escape(environment.os)
+       << "\", \"kernel_release\": \"" << json_escape(environment.kernel_release)
+       << "\", \"machine\": \"" << json_escape(environment.machine)
+       << "\", \"cpu_model\": \"" << json_escape(environment.cpu_model)
+       << "\", \"kvm_access\": \"" << json_escape(environment.kvm_access)
+       << "\", \"hugepages_total\": \"" << json_escape(environment.hugepages_total)
+       << "\", \"hugepages_size_kb\": \"" << json_escape(environment.hugepages_size_kb)
+       << "\", \"nested_virtualization\": \"" << json_escape(environment.nested_virtualization)
+       << "\", \"firecracker_version\": \"" << json_escape(environment.firecracker_version)
+       << "\"},\n  \"runs\": [\n";
   for (std::size_t i = 0; i < samples.size(); ++i)
     json << "    {\"duration_ns\": " << samples[i].duration_ns << ", \"exit_code\": "
          << samples[i].exit_code << "}" << (i + 1 == samples.size() ? "\n" : ",\n");
@@ -189,8 +203,8 @@ int firecracker_profile(int argc, char** argv) {
     std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
     return 2;
   }
-  if (!std::filesystem::exists("/dev/kvm")) {
-    std::cerr << "fc-prof requires Linux access to /dev/kvm. Run 'fastboot doctor' for host details.\n";
+  if (access("/dev/kvm", R_OK | W_OK) != 0) {
+    std::cerr << "fc-prof requires read/write access to /dev/kvm. Run 'fastboot doctor' for host details.\n";
     return 2;
   }
   std::vector<fastboot::FirecrackerRun> results;
@@ -218,14 +232,19 @@ int firecracker_profile(int argc, char** argv) {
       phase_stats[phase.name].push_back({phase.end_ns - phase.start_ns, 0});
     }
   }
-  struct utsname host{};
-  const bool have_host = uname(&host) == 0;
+  const auto environment = fastboot::collect_environment(config.binary);
   json << "{\n  \"schema_version\": 1,\n  \"kind\": \"firecracker_cold_start\",\n"
        << "  \"ready_phase\": \"" << (config.wait_guest_ready ? "workload_ready_vsock_marker" : "instance_start_api_response") << "\",\n"
        << "  \"guest_ready_measured\": " << (config.wait_guest_ready ? "true" : "false") << ",\n"
-       << "  \"host\": {\"os\": \"" << (have_host ? json_escape(host.sysname) : "unknown")
-       << "\", \"kernel_release\": \"" << (have_host ? json_escape(host.release) : "unknown")
-       << "\", \"machine\": \"" << (have_host ? json_escape(host.machine) : "unknown") << "\"},\n"
+       << "  \"environment\": {\"os\": \"" << json_escape(environment.os)
+       << "\", \"kernel_release\": \"" << json_escape(environment.kernel_release)
+       << "\", \"machine\": \"" << json_escape(environment.machine)
+       << "\", \"cpu_model\": \"" << json_escape(environment.cpu_model)
+       << "\", \"kvm_access\": \"" << json_escape(environment.kvm_access)
+       << "\", \"hugepages_total\": \"" << json_escape(environment.hugepages_total)
+       << "\", \"hugepages_size_kb\": \"" << json_escape(environment.hugepages_size_kb)
+       << "\", \"nested_virtualization\": \"" << json_escape(environment.nested_virtualization)
+       << "\", \"firecracker_version\": \"" << json_escape(environment.firecracker_version) << "\"},\n"
        << "  \"config\": {\"firecracker_binary\": \"" << json_escape(config.binary)
        << "\", \"kernel\": \"" << json_escape(config.kernel)
        << "\", \"rootfs\": \"" << json_escape(config.rootfs)
