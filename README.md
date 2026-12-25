@@ -56,6 +56,12 @@ Then add `--wait-ready` to `fc-prof`. FastBoot configures Firecracker vsock and 
 
 The comparison reports p50, p90, and p99 for total startup and, for Firecracker profiles, each recorded phase. The p50 change is relative to the baseline; a negative percentage means the candidate was faster. Both files must use the same supported result kind and schema version.
 
+To print the percentiles for a single result:
+
+```sh
+./build/fastboot report out/cold-start.json
+```
+
 ## Current scope
 
 The repository is being built in the order described by the design document. The CLI and generic command profiler are usable without KVM. Firecracker orchestration covers cold VMM start and optionally guest workload readiness through a vsock marker. Networking, snapshots, and userfaultfd restore are subsequent Linux/KVM milestones.

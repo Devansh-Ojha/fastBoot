@@ -44,6 +44,7 @@ void usage(std::ostream& out) {
       << "  fastboot prof --runs N --out PREFIX -- COMMAND [ARG ...]\n\n"
       << "  fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [options]\n\n"
       << "  fastboot compare BASELINE.json CANDIDATE.json\n\n"
+      << "  fastboot report RESULT.json\n\n"
       << "Profiles repeated process startup and writes PREFIX.json and PREFIX.csv.\n";
 }
 
@@ -266,6 +267,10 @@ int main(int argc, char** argv) {
   if (subcommand == "compare") {
     if (argc != 4) { usage(std::cerr); return 2; }
     return fastboot::compare_reports(argv[2], argv[3]);
+  }
+  if (subcommand == "report") {
+    if (argc != 3) { usage(std::cerr); return 2; }
+    return fastboot::show_report(argv[2]);
   }
   std::cerr << "Unknown subcommand: " << subcommand << '\n';
   usage(std::cerr);

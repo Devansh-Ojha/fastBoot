@@ -228,4 +228,25 @@ int compare_reports(const std::string& baseline_path, const std::string& candida
   }
 }
 
+int show_report(const std::string& path) {
+  try {
+    const Report report = read_report(path);
+    const Summary total = summarize(report.total);
+    std::cout << "FastBoot result: " << report.kind << "\n"
+              << "runs: " << report.total.size() << "\n"
+              << std::left << std::setw(24) << "metric" << std::right << std::setw(14) << "p50 (ns)"
+              << std::setw(14) << "p90 (ns)" << std::setw(14) << "p99 (ns)" << '\n';
+    auto row = [](const std::string& name, const Summary& summary) {
+      std::cout << std::left << std::setw(24) << name << std::right << std::setw(14) << summary.p50_ns
+                << std::setw(14) << summary.p90_ns << std::setw(14) << summary.p99_ns << '\n';
+    };
+    row("total", total);
+    for (const auto& [name, samples] : report.phases) row(name, summarize(samples));
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "report: " << error.what() << '\n';
+    return 2;
+  }
+}
+
 }  // namespace fastboot
