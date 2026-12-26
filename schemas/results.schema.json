@@ -25,7 +25,7 @@
     },
     "summary": {
       "type": "object",
-      "required": ["p50", "p90", "p99", "median_ci95_low", "median_ci95_high"],
+      "required": ["p50", "p90", "p99"],
       "properties": {
         "p50": { "type": "integer", "minimum": 0 },
         "p90": { "type": "integer", "minimum": 0 },
@@ -70,7 +70,7 @@
         },
         "summary_ns": {
           "type": "object",
-          "required": ["min", "mean", "p50", "p90", "p99", "median_ci95_low", "median_ci95_high", "max"],
+          "required": ["min", "mean", "p50", "p90", "p99", "max"],
           "properties": {
             "min": { "type": "integer", "minimum": 0 },
             "mean": { "type": "number", "minimum": 0 },
@@ -105,7 +105,26 @@
             "boot_args": { "type": "string" },
             "vcpus": { "type": "integer", "minimum": 1 },
             "mem_mib": { "type": "integer", "minimum": 1 },
-            "cache_state": { "enum": ["warm", "cold_advice"] }
+            "cache_state": { "enum": ["warm", "cold_advice"] },
+            "tap_device": { "type": "string" },
+            "guest_mac": { "type": "string" }
+          },
+          "additionalProperties": true
+        },
+        "netpool": {
+          "type": "object",
+          "required": ["enabled", "bridge", "low_watermark", "high_watermark", "refill_threads", "created", "free_slots", "in_use", "claims", "misses"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "bridge": { "type": "string" },
+            "low_watermark": { "type": "integer", "minimum": 0 },
+            "high_watermark": { "type": "integer", "minimum": 0 },
+            "refill_threads": { "type": "integer", "minimum": 1 },
+            "created": { "type": "integer", "minimum": 0 },
+            "free_slots": { "type": "integer", "minimum": 0 },
+            "in_use": { "type": "integer", "minimum": 0 },
+            "claims": { "type": "integer", "minimum": 0 },
+            "misses": { "type": "integer", "minimum": 0 }
           },
           "additionalProperties": true
         },

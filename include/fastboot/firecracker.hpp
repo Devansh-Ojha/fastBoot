@@ -29,6 +29,9 @@ struct FirecrackerConfig {
   bool wait_guest_ready{false};
   std::chrono::milliseconds ready_timeout{60000};
   bool cold_image_cache{false};
+  std::string tap_device;
+  std::string guest_mac;
+  std::uint64_t net_claim_ns{};
 };
 
 FirecrackerRun launch_firecracker(const FirecrackerConfig& config);

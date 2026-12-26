@@ -226,6 +226,8 @@ void prepare_image_cache(const std::string& path, bool cold) {
 
 FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
   if (config.vcpus == 0 || config.mem_mib == 0) throw std::runtime_error("vCPUs and memory must be greater than zero");
+  if (!config.tap_device.empty() && config.guest_mac.empty())
+    throw std::runtime_error("a guest MAC address is required when a TAP device is configured");
   const auto kernel = std::filesystem::absolute(config.kernel).string();
   const auto rootfs = std::filesystem::absolute(config.rootfs).string();
   if (!std::filesystem::is_regular_file(kernel)) throw std::runtime_error("Kernel image does not exist: " + kernel);
@@ -241,7 +243,7 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
   const std::string socket_path = workdir + "/api.sock";
   std::unique_ptr<ReadyListener> guest_listener;
   if (config.wait_guest_ready) guest_listener = std::make_unique<ReadyListener>(workdir + "/guest-vsock");
-  const std::uint64_t origin = monotonic_ns();
+  const std::uint64_t origin = monotonic_ns() - config.net_claim_ns;
   pid_t pid = fork();
   if (pid < 0) {
     std::filesystem::remove_all(workdir);
@@ -257,7 +259,8 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
     const int ready = wait_for_api(socket_path, pid);
     if (ready != 0) throw std::runtime_error(ready < 0 ? "Timed out waiting for Firecracker API socket" :
                                               "Firecracker exited before API startup (exit " + std::to_string(ready) + ")");
-    result.phases.push_back({"vmm_spawn", 0, since(origin)});
+    if (config.net_claim_ns != 0) result.phases.push_back({"net_claim", 0, config.net_claim_ns});
+    result.phases.push_back({"vmm_spawn", config.net_claim_ns, since(origin)});
     const auto config_start = since(origin);
     api_put(socket_path, "/machine-config", "{\"vcpu_count\":" + std::to_string(config.vcpus) +
             ",\"mem_size_mib\":" + std::to_string(config.mem_mib) + ",\"smt\":false}");
@@ -266,6 +269,10 @@ FirecrackerRun launch_firecracker(const FirecrackerConfig& config) {
             "\",\"is_root_device\":true,\"is_read_only\":false}");
     if (guest_listener) {
       api_put(socket_path, "/vsock", "{\"guest_cid\":3,\"uds_path\":\"" + json_escape(workdir + "/guest-vsock") + "\"}");
+    }
+    if (!config.tap_device.empty()) {
+      api_put(socket_path, "/network-interfaces/eth0", "{\"iface_id\":\"eth0\",\"host_dev_name\":\"" +
+              json_escape(config.tap_device) + "\",\"guest_mac\":\"" + json_escape(config.guest_mac) + "\"}");
     }
     result.phases.push_back({"vmm_configure", config_start, since(origin)});
     const auto start_begin = since(origin);

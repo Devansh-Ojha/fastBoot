@@ -52,6 +52,17 @@ For workload-ready timing, add the Linux `fastboot-guest-agent` binary to the gu
 
 Then add `--wait-ready` to `fc-prof`. FastBoot configures Firecracker vsock and waits for the agent's `workload_ready` marker. The guest agent uses vsock port 52 by default. The host profile records the arrival time using its monotonic clock, so guest/host clock synchronization is not needed for the total time-to-ready measurement. Set `--ready-timeout-ms` to change the deadline.
 
+## Prewarm TAP devices
+
+On Linux, `--netpool-bridge br0` enables the `libfastboot-net` pool. The named bridge must already exist. FastBoot pre-creates persistent TAP devices, attaches them to that bridge with rtnetlink, claims one for each Firecracker run, then releases it after VMM teardown:
+
+```sh
+./build/fastboot fc-prof --kernel images/vmlinux --rootfs images/rootfs.ext4 \
+  --runs 100 --concurrency 100 --netpool-bridge br0 --netpool-low 10 --netpool-high 100
+```
+
+This requires permission to create TAP devices and change link state (`CAP_NET_ADMIN`, usually root). The pool does not create a bridge, assign guest addresses, add routes, or configure NAT; configure those through the existing bridge and guest image. Result JSON records pool claims, misses, created/free slots, and network claim/release spans. Pool teardown removes only TAP devices it created.
+
 ## Compare results
 
 ```sh

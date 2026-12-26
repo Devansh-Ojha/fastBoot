@@ -3,6 +3,7 @@
 #include "fastboot/compare.hpp"
 #include "fastboot/clock.hpp"
 #include "fastboot/environment.hpp"
+#include "fastboot/net_pool.hpp"
 
 #include <chrono>
 #include <algorithm>
@@ -14,6 +15,8 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
+#include <optional>
 #include <atomic>
 #include <exception>
 #include <stdexcept>
@@ -196,6 +199,12 @@ int firecracker_profile(int argc, char** argv) {
   std::size_t warmups = 1;
   std::size_t concurrency = 1;
   std::string prefix = "fastboot-firecracker";
+  std::string netpool_bridge;
+  std::optional<std::size_t> netpool_low;
+  std::optional<std::size_t> netpool_high;
+  std::size_t netpool_refill_threads = 1;
+  std::size_t netpool_low_effective = 0;
+  std::size_t netpool_high_effective = 0;
   for (int i = 2; i < argc; ++i) {
     const std::string arg = argv[i];
     if (arg == "--wait-ready") { config.wait_guest_ready = true; continue; }
@@ -217,6 +226,12 @@ int firecracker_profile(int argc, char** argv) {
         else if (value == "cold") config.cold_image_cache = true;
         else throw std::invalid_argument("cache state must be warm or cold");
       }
+      else if (arg == "--tap-device") config.tap_device = value;
+      else if (arg == "--guest-mac") config.guest_mac = value;
+      else if (arg == "--netpool-bridge") netpool_bridge = value;
+      else if (arg == "--netpool-low") netpool_low = static_cast<std::size_t>(parse_unsigned(value));
+      else if (arg == "--netpool-high") netpool_high = static_cast<std::size_t>(parse_unsigned(value));
+      else if (arg == "--netpool-refill-threads") netpool_refill_threads = static_cast<std::size_t>(parse_unsigned(value));
       else if (arg == "--out") prefix = value;
       else if (arg == "--runs") runs = static_cast<std::size_t>(parse_unsigned(value));
       else if (arg == "--warmups") warmups = static_cast<std::size_t>(parse_unsigned(value));
@@ -231,18 +246,52 @@ int firecracker_profile(int argc, char** argv) {
     } catch (...) { std::cerr << "Invalid value for " << arg << ": " << value << '\n'; return 2; }
   }
   if (config.kernel.empty() || config.rootfs.empty() || runs == 0 || runs > 10000 ||
-      concurrency == 0 || concurrency > 1000 || concurrency > runs || warmups > 1000) {
-    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--warmups N] [--concurrency N] [--cache-state warm|cold] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
+      concurrency == 0 || concurrency > 1000 || concurrency > runs || warmups > 1000 ||
+      netpool_refill_threads == 0 || netpool_refill_threads > 64 ||
+      (netpool_bridge.empty() && (netpool_low.has_value() || netpool_high.has_value())) ||
+      (netpool_bridge.empty() && netpool_refill_threads != 1) ||
+      (!netpool_bridge.empty() && (!config.tap_device.empty() || !config.guest_mac.empty())) ||
+      (config.tap_device.empty() && !config.guest_mac.empty())) {
+    std::cerr << "Usage: fastboot fc-prof --kernel KERNEL --rootfs ROOTFS [--runs N] [--warmups N] [--concurrency N] [--cache-state warm|cold] [--netpool-bridge BRIDGE] [--netpool-low N] [--netpool-high N] [--out PREFIX] [--vcpus N] [--mem-mib N] [--boot-args ARGS] [--firecracker PATH]\n";
     return 2;
   }
   if (access("/dev/kvm", R_OK | W_OK) != 0) {
     std::cerr << "fc-prof requires read/write access to /dev/kvm. Run 'fastboot doctor' for host details.\n";
     return 2;
   }
+  std::unique_ptr<fastboot::NetPool> netpool;
+  if (!netpool_bridge.empty()) {
+    netpool_high_effective = netpool_high.value_or(concurrency);
+    netpool_low_effective = netpool_low.value_or(std::min<std::size_t>(2, netpool_high_effective));
+    try {
+      netpool = std::make_unique<fastboot::NetPool>(fastboot::NetPoolConfig{
+          netpool_bridge, netpool_low_effective, netpool_high_effective, netpool_refill_threads});
+    } catch (const std::exception& error) {
+      std::cerr << "Could not initialize NetPool: " << error.what() << '\n';
+      return 1;
+    }
+  }
   std::vector<fastboot::FirecrackerRun> results(runs);
   try {
+    auto run_one = [&]() {
+      if (!netpool) return fastboot::launch_firecracker(config);
+      const std::uint64_t run_origin = fastboot::monotonic_ns();
+      const std::uint64_t claim_start = run_origin;
+      const auto slot = netpool->Claim(std::chrono::seconds(30));
+      fastboot::FirecrackerConfig run_config = config;
+      run_config.tap_device = slot.device_name;
+      run_config.guest_mac = slot.guest_mac;
+      run_config.net_claim_ns = fastboot::monotonic_ns() - claim_start;
+      fastboot::FirecrackerRun result;
+      try { result = fastboot::launch_firecracker(run_config); }
+      catch (...) { netpool->Release(slot); throw; }
+      const auto release_start = fastboot::monotonic_ns() - run_origin;
+      netpool->Release(slot);
+      result.phases.push_back({"net_release", release_start, fastboot::monotonic_ns() - run_origin});
+      return result;
+    };
     for (std::size_t i = 0; i < warmups; ++i) {
-      fastboot::launch_firecracker(config);
+      run_one();
       std::cerr << "warmup " << (i + 1) << '/' << warmups << " complete\n";
     }
     std::atomic<std::size_t> next{0};
@@ -255,7 +304,7 @@ int firecracker_profile(int argc, char** argv) {
         for (;;) {
           const std::size_t index = next.fetch_add(1);
           if (index >= runs) break;
-          try { results[index] = fastboot::launch_firecracker(config); }
+          try { results[index] = run_one(); }
           catch (...) { errors[index] = std::current_exception(); }
         }
       });
@@ -269,6 +318,7 @@ int firecracker_profile(int argc, char** argv) {
     std::cerr << "Firecracker profile failed: " << error.what() << '\n';
     return 1;
   }
+  const fastboot::NetPoolStats pool_stats = netpool ? netpool->Stats() : fastboot::NetPoolStats{};
   const std::filesystem::path base(prefix);
   if (!base.parent_path().empty()) std::filesystem::create_directories(base.parent_path());
   std::ofstream csv(prefix + ".csv");
@@ -300,7 +350,15 @@ int firecracker_profile(int argc, char** argv) {
        << "\", \"rootfs\": \"" << json_escape(config.rootfs)
        << "\", \"boot_args\": \"" << json_escape(config.boot_args) << "\", \"vcpus\": " << config.vcpus
        << ", \"mem_mib\": " << config.mem_mib << ", \"cache_state\": \""
-       << (config.cold_image_cache ? "cold_advice" : "warm") << "\"},\n"
+       << (config.cold_image_cache ? "cold_advice" : "warm") << "\", \"tap_device\": \""
+       << json_escape(config.tap_device) << "\", \"guest_mac\": \"" << json_escape(config.guest_mac) << "\"},\n"
+       << "  \"netpool\": {\"enabled\": " << (netpool ? "true" : "false")
+       << ", \"bridge\": \"" << json_escape(netpool_bridge)
+       << "\", \"low_watermark\": " << netpool_low_effective << ", \"high_watermark\": " << netpool_high_effective
+       << ", \"refill_threads\": " << netpool_refill_threads
+       << "\", \"created\": " << pool_stats.created << ", \"free_slots\": " << pool_stats.free_slots
+       << ", \"in_use\": " << pool_stats.in_use << ", \"claims\": " << pool_stats.claims
+       << ", \"misses\": " << pool_stats.misses << "},\n"
        << "  \"warmups_discarded\": " << warmups << ",\n"
        << "  \"concurrency\": " << concurrency << ",\n  \"runs\": [\n";
   for (std::size_t i = 0; i < results.size(); ++i) {
